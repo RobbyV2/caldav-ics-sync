@@ -7,3 +7,12 @@ target
 .env.local
 .DS_Store
 *.pem
+
+.env*
+!.env.example
+i.txt
+data
+
+# Editor swap files can contain local credentials
+*.swp
+*.swo

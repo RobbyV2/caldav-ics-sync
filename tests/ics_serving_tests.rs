@@ -87,6 +87,48 @@ fn basic_auth_header(user: &str, pass: &str) -> String {
     format!("Basic {}", encoded)
 }
 
+#[tokio::test]
+async fn special_character_passwords_work_with_plaintext_and_argon2() {
+    use argon2::{Argon2, password_hash::PasswordHasher};
+
+    let password = "test!$#:'\"\\päss";
+    let hashed = Argon2::default()
+        .hash_password(password.as_bytes())
+        .unwrap()
+        .to_string();
+    for config in [
+        AuthConfig::PlainText {
+            username: "test".into(),
+            password: password.into(),
+        },
+        AuthConfig::Hashed {
+            username: "test".into(),
+            password_hash: hashed,
+        },
+    ] {
+        let app = axum::Router::new()
+            .route("/private", axum::routing::get(|| async { "ok" }))
+            .layer(middleware::from_fn(basic_auth_middleware))
+            .layer(axum::Extension(config));
+        for (supplied, expected) in [
+            (password, StatusCode::OK),
+            ("wrong", StatusCode::UNAUTHORIZED),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get("/private")
+                        .header(header::AUTHORIZATION, basic_auth_header("test", supplied))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+}
+
 async fn body_string(resp: axum::response::Response) -> String {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     String::from_utf8(bytes.to_vec()).unwrap()

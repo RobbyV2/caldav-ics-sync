@@ -211,16 +211,24 @@ pub async fn run_reverse_sync(
     sync_all: bool,
     keep_local: bool,
 ) -> Result<ReverseSyncStats> {
-    let ics_client = Client::new();
+    let ics_client = sync::http_client().build()?;
     let ics_response = ics_client
         .get(ics_url)
         .send()
         .await
+        .map_err(sync::upstream_error)
+        .and_then(|response| response.error_for_status().map_err(sync::upstream_error))
         .context("Failed to fetch ICS file")?;
     let ics_text = ics_response
         .text()
         .await
+        .map_err(sync::upstream_error)
         .context("Failed to read ICS body")?;
+    let calendar = ics_text.trim().trim_start_matches('\u{feff}');
+    anyhow::ensure!(
+        calendar.starts_with("BEGIN:VCALENDAR") && calendar.ends_with("END:VCALENDAR"),
+        "ICS feed did not return a VCALENDAR document"
+    );
 
     let extracted = extract_events(&ics_text);
 
@@ -257,7 +265,7 @@ pub async fn run_reverse_sync(
         header::AUTHORIZATION,
         header::HeaderValue::from_str(&auth_header)?,
     );
-    let caldav_client = Client::builder().default_headers(headers).build()?;
+    let caldav_client = sync::http_client().default_headers(headers).build()?;
 
     let normalized_url = caldav_url.trim_end_matches('/');
     let calendar_base = if normalized_url.ends_with(&format!("/{}", calendar_name)) {
@@ -275,6 +283,7 @@ pub async fn run_reverse_sync(
     let mut uploaded = 0;
     let mut skipped = 0;
     let mut errors = 0;
+    let mut first_error = None;
 
     for (uid, vevent_blocks) in &events {
         if let Some(existing_vevents) = existing.get(uid)
@@ -303,18 +312,27 @@ pub async fn run_reverse_sync(
                 uploaded += 1;
             }
             Ok(res) => {
-                tracing::warn!("PUT {} returned {}", event_url, res.status());
+                tracing::warn!("CalDAV PUT returned {}", res.status());
+                first_error
+                    .get_or_insert_with(|| format!("CalDAV PUT returned HTTP {}", res.status()));
                 errors += 1;
             }
             Err(e) => {
-                tracing::error!("PUT {} failed: {}", event_url, e);
+                let error = sync::upstream_error(e);
+                tracing::error!("CalDAV PUT failed: {}", error);
+                first_error.get_or_insert_with(|| format!("CalDAV PUT failed: {error}"));
                 errors += 1;
             }
         }
     }
 
     if errors > 0 {
-        anyhow::bail!("Uploaded {} events but {} failed", uploaded, errors);
+        anyhow::bail!(
+            "Uploaded {} events but {} failed: {}",
+            uploaded,
+            errors,
+            first_error.unwrap_or_default()
+        );
     }
 
     let mut deleted = 0;

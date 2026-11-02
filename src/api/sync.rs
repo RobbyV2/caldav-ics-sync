@@ -1,6 +1,19 @@
 use anyhow::{Context, Result};
 use reqwest::{Client, header};
 
+/// Bound stalled upstreams so a sync can fail and the scheduler can retry.
+pub fn http_client() -> reqwest::ClientBuilder {
+    Client::builder()
+        .user_agent(concat!("caldav-ics-sync/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(120))
+}
+
+/// Keep upstream status/transport causes without leaking credential-bearing URLs.
+pub fn upstream_error(error: reqwest::Error) -> reqwest::Error {
+    error.without_url()
+}
+
 pub fn toggle_slash(url: &str) -> String {
     if url.ends_with('/') {
         url.trim_end_matches('/').to_string()
@@ -16,9 +29,11 @@ async fn propfind(client: &Client, url: &str, body: &str) -> Result<reqwest::Res
         .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
         .body(body.to_string())
         .send()
-        .await?
+        .await
+        .map_err(upstream_error)?
         .error_for_status()
-        .map_err(Into::into)
+        .map_err(upstream_error)
+        .context("CalDAV PROPFIND failed")
 }
 
 pub async fn fetch_calendars(client: &Client, url: &str) -> Result<Vec<String>> {
@@ -35,13 +50,17 @@ pub async fn fetch_calendars(client: &Client, url: &str) -> Result<Vec<String>> 
         Ok(r) => r,
         Err(_) => {
             let alt = toggle_slash(url);
-            tracing::info!("Retrying PROPFIND with toggled slash: {}", alt);
+            tracing::info!("Retrying PROPFIND with toggled slash");
             propfind(client, &alt, propfind_body).await?
         }
     };
 
-    let text = res.text().await?;
+    let text = res.text().await.map_err(upstream_error)?;
     let doc = roxmltree::Document::parse(&text)?;
+    anyhow::ensure!(
+        doc.root_element().has_tag_name(("DAV:", "multistatus")),
+        "CalDAV server did not return a DAV multistatus document"
+    );
 
     let mut calendar_urls = Vec::new();
     for node in doc.descendants() {
@@ -86,17 +105,7 @@ pub async fn fetch_events(
     base_url: &str,
     calendar_path: &str,
 ) -> Result<Vec<String>> {
-    let url = if calendar_path.starts_with("http") {
-        calendar_path.to_string()
-    } else {
-        let parsed = reqwest::Url::parse(base_url)?;
-        let host = parsed.host_str().unwrap_or("");
-        let authority = match parsed.port() {
-            Some(port) => format!("{}:{}", host, port),
-            None => host.to_string(),
-        };
-        format!("{}://{}{}", parsed.scheme(), authority, calendar_path)
-    };
+    let url = reqwest::Url::parse(base_url)?.join(calendar_path)?;
 
     let report_body = r#"<?xml version="1.0" encoding="utf-8" ?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
@@ -112,15 +121,41 @@ pub async fn fetch_events(
 </c:calendar-query>"#;
 
     let res = client
-        .request(reqwest::Method::from_bytes(b"REPORT").unwrap(), &url)
+        .request(reqwest::Method::from_bytes(b"REPORT").unwrap(), url)
         .header("Depth", "1")
         .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
         .body(report_body)
         .send()
-        .await?;
+        .await
+        .map_err(upstream_error)?
+        .error_for_status()
+        .map_err(upstream_error)
+        .context("CalDAV REPORT failed")?;
 
-    let text = res.text().await?;
+    let text = res.text().await.map_err(upstream_error)?;
     let doc = roxmltree::Document::parse(&text)?;
+    anyhow::ensure!(
+        doc.root_element().has_tag_name(("DAV:", "multistatus")),
+        "CalDAV server did not return a DAV multistatus document"
+    );
+
+    // A 207 response can still contain individual resource/property failures.
+    for status in doc
+        .descendants()
+        .filter(|node| node.has_tag_name(("DAV:", "status")))
+    {
+        let code = status
+            .text()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse::<u16>().ok());
+        anyhow::ensure!(
+            code.is_some_and(|value| (200..300).contains(&value)),
+            "CalDAV REPORT resource failed (HTTP {})",
+            code.map_or_else(|| "unknown".to_owned(), |value| value.to_string())
+        );
+    }
 
     let mut ics_events = Vec::new();
     for node in doc.descendants() {
@@ -150,7 +185,7 @@ pub async fn run_sync(
         header::HeaderValue::from_str(&auth_header)?,
     );
 
-    let client = Client::builder().default_headers(headers).build()?;
+    let client = http_client().default_headers(headers).build()?;
 
     let calendar_paths = fetch_calendars(&client, caldav_url)
         .await
@@ -161,24 +196,26 @@ pub async fn run_sync(
     let mut event_count = 0;
 
     for path in &calendar_paths {
-        if let Ok(events_data) = fetch_events(&client, caldav_url, path).await {
-            for ics_str in events_data {
-                let mut in_vevent = false;
-                let mut current_event = String::new();
-                for line in ics_str.lines() {
-                    if line.starts_with("BEGIN:VEVENT") {
-                        in_vevent = true;
-                    }
-                    if in_vevent {
-                        current_event.push_str(line);
-                        current_event.push_str("\r\n");
-                    }
-                    if line.starts_with("END:VEVENT") {
-                        in_vevent = false;
-                        combined_events.push(current_event.clone());
-                        current_event.clear();
-                        event_count += 1;
-                    }
+        // A partial feed must never replace the last successful cached calendar.
+        let events_data = fetch_events(&client, caldav_url, path)
+            .await
+            .context("Failed to fetch calendar events")?;
+        for ics_str in events_data {
+            let mut in_vevent = false;
+            let mut current_event = String::new();
+            for line in ics_str.lines() {
+                if line.starts_with("BEGIN:VEVENT") {
+                    in_vevent = true;
+                }
+                if in_vevent {
+                    current_event.push_str(line);
+                    current_event.push_str("\r\n");
+                }
+                if line.starts_with("END:VEVENT") {
+                    in_vevent = false;
+                    combined_events.push(current_event.clone());
+                    current_event.clear();
+                    event_count += 1;
                 }
             }
         }

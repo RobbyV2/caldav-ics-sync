@@ -282,12 +282,12 @@ pub async fn sync_destination(
         Err(e) => {
             tracing::error!("Reverse sync error for destination {}: {}", id, e);
             let db = state.db.lock().unwrap();
-            let _ = db::update_destination_sync_status(&db, id, "error", Some(&e.to_string()));
+            let _ = db::update_destination_sync_status(&db, id, "error", Some(&format!("{e:#}")));
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ReverseSyncResult {
                     status: "error".into(),
-                    message: e.to_string(),
+                    message: format!("{e:#}"),
                     uploaded: 0,
                     skipped: 0,
                     deleted: 0,

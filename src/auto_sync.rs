@@ -128,7 +128,7 @@ fn spawn_sync_task<F, Fut>(
             match result {
                 Ok(msg) => info!("{}", msg),
                 Err(e) => {
-                    let msg = e.to_string();
+                    let msg = format!("{e:#}");
                     tracing::error!(
                         "Auto-sync '{}' failed after {} retries: {}",
                         display_name,

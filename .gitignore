@@ -70,3 +70,6 @@ data/
 
 # WASM build output
 /public/wasm/
+# Editor swap files can contain local credentials
+*.swp
+*.swo

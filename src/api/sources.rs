@@ -244,12 +244,12 @@ async fn sync_source(State(state): State<AppState>, Path(id): Path<i64>) -> impl
         Err(e) => {
             tracing::error!("Sync error for source {}: {}", id, e);
             let db = state.db.lock().unwrap();
-            let _ = db::update_sync_status(&db, id, "error", Some(&e.to_string()));
+            let _ = db::update_sync_status(&db, id, "error", Some(&format!("{e:#}")));
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(SyncResult {
                     status: "error".into(),
-                    message: e.to_string(),
+                    message: format!("{e:#}"),
                     events: 0,
                     calendars: 0,
                 }),

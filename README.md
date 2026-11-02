@@ -79,7 +79,8 @@ All sync configuration (sources, destinations, credentials) is managed through t
 | `SERVER_HOST`        | `0.0.0.0`                 | Bind address                                           |
 | `SERVER_PORT`        | `6765`                    | Rust server port (user-facing)                         |
 | `PORT`               | `6766`                    | Next.js internal port                                  |
-| `SERVER_PROXY_URL`   | `http://localhost:6766`   | Internal proxy target                                  |
+| `FRONTEND_HOST`      | `127.0.0.1`               | Next.js bind address behind the Rust proxy             |
+| `SERVER_PROXY_URL`   | `http://127.0.0.1:6766`   | Internal proxy target                                  |
 | `DATA_DIR`           | `./data`                  | Directory for SQLite database                          |
 | `DB_PATH`            | `DATA_DIR/caldav-sync.db` | Full path to SQLite database file                      |
 | `AUTH_USERNAME`      | _(unset)_                 | Basic Auth username (required to enable auth)          |
@@ -206,3 +207,54 @@ Navigate to `http://127.0.0.1:6765`.
 ## Data Storage
 
 All configuration and synced ICS data is stored in a single SQLite database. By default this is at `DATA_DIR/caldav-sync.db`, but can be overridden with the `DB_PATH` environment variable. Mount `/data` as a Docker volume for persistence.
+
+## Template baseline and updates
+
+The shared infrastructure is reconciled through
+[`rust-next` commit `1713266`](https://github.com/RobbyV2/rust-next/commit/1713266)
+(2026-10-27). The earlier July import was a copy, so there is no shared Git merge
+base. This update ports the subsequent proxy guards, upgrade timeout, frontend
+binding, tooling, dependency, and container changes while preserving this app's
+CalDAV routes, authentication, SQLite data, UI, ports, and release workflow.
+The template's WASM example and static GitHub Pages demo are not part of this
+server-backed application.
+
+Next.js binds to `127.0.0.1` by default in development, production, and Docker.
+Set `FRONTEND_HOST` only when deliberately running the frontend on another
+interface. Expose the Rust port (`6765`), which enforces authentication and the
+frontend request guard. Frontend proxy requests accept GET/HEAD, plus the exact
+Next.js development endpoints; API writes continue through `/api`.
+
+Run the checks after updating dependencies:
+
+```bash
+bun install --frozen-lockfile
+bun run lint
+bun run format:check
+bun run typecheck
+bun run test:ui
+bun run build
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets --all-features
+```
+
+## Diagnosing sync failures
+
+Upstream requests identify the application with a versioned User-Agent; some
+calendar providers reject anonymous clients with an HTML error page.
+Sync errors now retain their underlying HTTP status or transport cause. A failed
+CalDAV REPORT aborts the source sync instead of replacing the cached feed with
+partial results. ICS downloads reject HTTP errors and non-calendar responses
+(including login pages). Upstream requests have a 15-second connection timeout
+and a 120-second request timeout. Relative calendar hrefs are resolved against
+the CalDAV URL, including its port and path.
+
+An HTTP `401` from this application's `/api/sources` is its own Basic Auth
+challenge, before any CalDAV connection is attempted. Check the running
+container's `AUTH_USERNAME` and either `AUTH_PASSWORD` or `AUTH_PASSWORD_HASH`;
+the CalDAV account credentials are separate. Special characters are supported.
+When supplying credentials through a shell, dotenv file, or Compose file, follow
+that format's quoting and interpolation rules. Keep local diagnostic credentials
+in ignored files; `i.txt`, environment files, and local data are excluded from
+the Docker build context.

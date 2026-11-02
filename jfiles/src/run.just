@@ -43,7 +43,7 @@ prod:
   cargo build --release --bin server
   echo "Starting servers..."
   trap 'kill 0' SIGINT
-  PORT=6766 HOSTNAME=127.0.0.1 bun run ./.next/standalone/server.js 2>&1 | sed 's/^/[WEB] /' &
+  PORT=6766 bun run start 2>&1 | sed 's/^/[WEB] /' &
   sleep 2
   SERVER_PROXY_URL=http://127.0.0.1:6766 ./target/release/server 2>&1 | sed 's/^/[RUST] /' &
   wait
@@ -65,7 +65,7 @@ start-prod:
   #!/usr/bin/env bash
   cd "{{ROOT}}"
   trap 'kill 0' SIGINT
-  PORT=6766 bun run ./.next/standalone/server.js 2>&1 | sed 's/^/[WEB] /' &
+  PORT=6766 bun run start 2>&1 | sed 's/^/[WEB] /' &
   sleep 2
   SERVER_PROXY_URL=http://127.0.0.1:6766 ./target/release/server 2>&1 | sed 's/^/[RUST] /' &
   wait

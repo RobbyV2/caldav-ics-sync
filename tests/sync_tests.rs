@@ -13,6 +13,132 @@ use caldav_ics_sync::api::sync::{fetch_calendars, fetch_events, run_sync, toggle
 use reqwest::{Client, header};
 use tokio::net::TcpListener;
 
+async fn serve(app: Router) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+#[tokio::test]
+async fn failed_report_is_an_error_not_an_empty_calendar() {
+    let addr = serve(
+        Router::new()
+            .fallback(|| async { (StatusCode::UNAUTHORIZED, "<error>Unauthorized</error>") }),
+    )
+    .await;
+    let error = fetch_events(
+        &Client::new(),
+        &format!("http://{addr}"),
+        "/cal/?token=private",
+    )
+    .await
+    .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("401"), "{message}");
+    assert!(message.contains("REPORT"), "{message}");
+    assert!(
+        !message.contains("private"),
+        "URLs must not leak into stored errors"
+    );
+}
+
+#[tokio::test]
+async fn failed_calendar_aborts_source_sync_instead_of_returning_partial_feed() {
+    let app = Router::new().fallback(|req: Request| async move {
+        match req.method().as_str() {
+            "PROPFIND" => (
+                StatusCode::MULTI_STATUS,
+                mock_propfind_response(&["/good/", "/bad/"]),
+            )
+                .into_response(),
+            "REPORT" if req.uri().path() == "/good/" => (
+                StatusCode::MULTI_STATUS,
+                mock_report_response(&[("one", "One", "20270101T100000Z", "20270101T110000Z")]),
+            )
+                .into_response(),
+            _ => StatusCode::FORBIDDEN.into_response(),
+        }
+    });
+    let addr = serve(app).await;
+    let error = run_sync(&format!("http://{addr}/"), "user", "pass")
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("403"));
+}
+
+#[tokio::test]
+async fn report_resolves_relative_calendar_href() {
+    let addr = serve(Router::new().route(
+        "/dav/personal/",
+        any(|| async {
+            (
+                StatusCode::MULTI_STATUS,
+                mock_report_response(&[(
+                    "relative",
+                    "Relative",
+                    "20270101T100000Z",
+                    "20270101T110000Z",
+                )]),
+            )
+        }),
+    ))
+    .await;
+    let events = fetch_events(&Client::new(), &format!("http://{addr}/dav/"), "personal/")
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("UID:relative"));
+}
+
+#[tokio::test]
+async fn failed_ics_download_does_not_report_success_or_touch_destination() {
+    let addr = serve(Router::new().fallback(|| async { StatusCode::FORBIDDEN })).await;
+    let error = run_reverse_sync(
+        &format!("http://{addr}/feed.ics?token=private"),
+        "http://127.0.0.1:1",
+        "cal",
+        "user",
+        "pass",
+        true,
+        false,
+    )
+    .await
+    .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("403"), "{message}");
+    assert!(message.contains("ICS"), "{message}");
+    assert!(!message.contains("private"));
+}
+
+#[tokio::test]
+async fn html_login_page_is_not_an_empty_ics_feed() {
+    let addr = serve(Router::new().fallback(|| async { "<html>Sign in</html>" })).await;
+    let error = run_reverse_sync(
+        &format!("http://{addr}/feed.ics"),
+        "http://127.0.0.1:1",
+        "cal",
+        "user",
+        "pass",
+        true,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("VCALENDAR"));
+}
+
+#[tokio::test]
+async fn discovery_failure_keeps_underlying_status() {
+    let addr = serve(Router::new().fallback(|| async { StatusCode::UNAUTHORIZED })).await;
+    let error = run_sync(&format!("http://{addr}/"), "user", "pass")
+        .await
+        .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("Failed to fetch calendars"));
+    assert!(message.contains("401"));
+}
+
 // ---------------------------------------------------------------------------
 // Mock CalDAV XML builders
 // ---------------------------------------------------------------------------
@@ -492,6 +618,7 @@ async fn reverse_sync_returns_error_when_uploads_fail() {
 
     assert!(result.is_err());
     let err_msg = result.unwrap_err().to_string();
+    assert!(err_msg.contains("500"), "{err_msg}");
     assert!(
         err_msg.contains("failed"),
         "Expected failure message, got: {err_msg}"
@@ -554,4 +681,55 @@ async fn reverse_sync_skips_unchanged_events() {
     assert_eq!(stats.skipped, 1, "uid-same should be skipped");
     assert_eq!(stats.uploaded, 1, "only uid-new should be uploaded");
     assert_eq!(stats.deleted, 0);
+}
+
+#[tokio::test]
+async fn report_rejects_embedded_multistatus_failure() {
+    let addr = serve(Router::new().fallback(|| async {
+        (StatusCode::MULTI_STATUS, r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/cal/one.ics</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>"#)
+    })).await;
+    let error = fetch_events(&Client::new(), &format!("http://{addr}"), "/cal/")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("403"));
+}
+
+#[tokio::test]
+async fn discovery_rejects_successful_html_login_page() {
+    let addr = serve(Router::new().fallback(|| async { "<html>Sign in</html>" })).await;
+    let error = run_sync(&format!("http://{addr}/"), "user", "pass")
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("multistatus"));
+}
+
+#[tokio::test]
+async fn feed_requests_identify_the_application_to_upstream_servers() {
+    let addr = serve(Router::new().fallback(|req: Request| async move {
+        if req
+            .headers()
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            != Some(concat!("caldav-ics-sync/", env!("CARGO_PKG_VERSION")))
+        {
+            return (
+                StatusCode::FORBIDDEN,
+                "<html>User-Agent required</html>".to_string(),
+            );
+        }
+        (StatusCode::OK, mock_ics_feed(&[]))
+    }))
+    .await;
+    let result = run_reverse_sync(
+        &format!("http://{addr}/feed.ics"),
+        "http://127.0.0.1:1",
+        "cal",
+        "user",
+        "pass",
+        true,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.total, 0);
 }
