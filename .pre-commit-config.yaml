@@ -1,6 +1,50 @@
+# `pre-commit install` sets up both stages: fast, file-scoped checks on commit; the full
+# test suite and generated-file drift checks on push (what CI would reject anyway).
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+# Generated, committed files are only ever rewritten by `just src gen`, never by formatters/fixers.
+exclude: '^(crates/api/openapi\.json$|app/lib/[^/]+\.gen\.d\.ts$)'
+
 repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ['--maxkb=1024']
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: check-yaml
+      - id: check-json
+        exclude: '^bun\.lock$' # JSONC (trailing commas)
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: '^public/windows-ui/' # vendored
+      - id: trailing-whitespace
+        args: ['--markdown-linebreak-ext=md']
+        exclude: '^public/windows-ui/' # vendored
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+        exclude: '^public/windows-ui/' # vendored
+
+  # GitHub Actions workflows against their JSON schema
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-github-workflows
+
   - repo: local
     hooks:
+      # Block committing local env files or private keys
+      - id: block-env-and-keys
+        name: block .env and private key files
+        entry: bash -c 'echo "Refusing to commit sensitive file:" "$@"; exit 1' --
+        language: system
+        files: '(^|/)\.env(\..+)?$|\.(pem|key)$'
+        exclude: '(^|/)\.env\.example$'
+
       # Rust formatting
       - id: cargo-fmt
         name: cargo fmt
@@ -9,10 +53,10 @@ repos:
         types: [rust]
         pass_filenames: true
 
-      # Rust linting
+      # Rust linting, with and without debug assertions (release-only code)
       - id: cargo-clippy
         name: cargo clippy
-        entry: cargo clippy --all-targets --all-features -- -D warnings
+        entry: just src clippy
         language: system
         types: [rust]
         pass_filenames: false
@@ -23,6 +67,22 @@ repos:
         entry: taplo fmt
         language: system
         types: [toml]
+        pass_filenames: false
+
+      # Keep the OpenAPI contract + TypeScript types in sync when the API changes
+      - id: openapi-ts-sync
+        name: sync OpenAPI contract + TypeScript types
+        entry: bun run gen:api
+        language: system
+        files: '^crates/api/src/.*\.rs$'
+        pass_filenames: false
+
+      # TypeScript typecheck
+      - id: typecheck
+        name: tsc --noEmit
+        entry: bun run typecheck
+        language: system
+        types_or: [ts, tsx]
         pass_filenames: false
 
       # TypeScript/JavaScript linting
@@ -40,3 +100,29 @@ repos:
         language: system
         types_or: [javascript, jsx, ts, tsx, json, markdown]
         pass_filenames: true
+
+      # Fast frontend unit tests
+      - id: test-ui
+        name: bun test (ui)
+        entry: bun run test:ui
+        language: system
+        files: '^app/.*\.(ts|tsx)$'
+        pass_filenames: false
+
+      # --- pre-push: the slower checks CI runs ---
+
+      - id: rust-test
+        name: cargo test (incl. OpenAPI contract)
+        entry: cargo test --workspace
+        language: system
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: check-gen
+        name: generated files are up to date (OpenAPI contract + TypeScript types)
+        entry: just src check-gen
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]

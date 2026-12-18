@@ -22,6 +22,10 @@ yarn.lock
 # Generated files
 next-env.d.ts
 *.tsbuildinfo
+app/lib/*.gen.d.ts
+
+# OpenAPI contract (byte-compared by a Rust test)
+crates/api/openapi.json
 
 # Vendored libs
 public/windows-ui

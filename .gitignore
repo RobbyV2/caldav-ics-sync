@@ -70,6 +70,10 @@ data/
 
 # WASM build output
 /public/wasm/
+
+# Local TLS certificates (just src dev-cert)
+/.certs/
+
 # Editor swap files can contain local credentials
 *.swp
 *.swo

@@ -1,17 +1,16 @@
-node_modules
-npm-debug.log
-target
-.next
 .git
-.env
-.env.local
-.DS_Store
+.next
+out
+target
+node_modules
+data
 *.pem
-
 .env*
 !.env.example
+.DS_Store
 i.txt
-data
+.certs
+.remember
 
 # Editor swap files can contain local credentials
 *.swp

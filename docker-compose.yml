@@ -3,7 +3,10 @@ services:
     build: .
     ports:
       - '6765:6765'
+      # HTTP/3 (QUIC) for images built with CARGO_FEATURES=http3 and TLS_CERT/TLS_KEY set
+      - '6765:6765/udp'
     environment:
+      - APP_MODE=full
       - SERVER_HOST=0.0.0.0
       - SERVER_PORT=6765
       - PORT=6766
@@ -14,9 +17,9 @@ services:
       # Optional rate limiting for /api and /ics (unset = disabled)
       # - RATE_LIMIT_PER_SECOND=10
       # - RATE_LIMIT_BURST=60
-      # Set when running behind a reverse proxy, so clients are keyed by their
-      # forwarded IP rather than all sharing the proxy's address.
-      # - RATE_LIMIT_TRUST_PROXY=true
+      # Behind a reverse proxy: its IPs/CIDRs, so clients are keyed by their forwarded IP
+      # rather than all sharing the proxy's address.
+      # - TRUSTED_PROXIES=172.16.0.0/12
     volumes:
       - caldav-data:/data
     restart: unless-stopped

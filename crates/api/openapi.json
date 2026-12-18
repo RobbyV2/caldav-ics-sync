@@ -1,0 +1,1289 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CalDAV/ICS Sync API",
+    "description": "Bidirectional CalDAV and ICS synchronization API. Manage CalDAV-to-ICS sources (pull events and serve as ICS) and ICS-to-CalDAV destinations (push ICS events to CalDAV servers).",
+    "license": {
+      "name": ""
+    },
+    "version": "0.3.2"
+  },
+  "paths": {
+    "/api/destinations": {
+      "get": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "list_destinations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "create_destination",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDestination"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/destinations/check-overlap": {
+      "get": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "check_overlap",
+        "parameters": [
+          {
+            "name": "caldav_url",
+            "in": "query",
+            "description": "CalDAV URL to check",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "calendar_name",
+            "in": "query",
+            "description": "Calendar name to check",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude_id",
+            "in": "query",
+            "description": "Destination ID to exclude",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverlapResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/destinations/{id}": {
+      "put": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "update_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDestination"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "delete_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/destinations/{id}/sync": {
+      "post": {
+        "tags": [
+          "destinations"
+        ],
+        "operationId": "sync_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReverseSyncResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness: the process is up and serving requests.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health/detailed": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "operationId": "health_detailed",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailedHealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ready": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness: the database answers queries.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources": {
+      "get": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "list_sources",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "create_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/{id}": {
+      "put": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "update_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "delete_source_handler",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/{id}/status": {
+      "get": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "source_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/{id}/sync": {
+      "post": {
+        "tags": [
+          "sources"
+        ],
+        "operationId": "sync_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/{source_id}/paths": {
+      "get": {
+        "tags": [
+          "source-paths"
+        ],
+        "operationId": "list_source_paths",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "description": "Source ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePathListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "source-paths"
+        ],
+        "operationId": "create_source_path",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "description": "Source ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSourcePath"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePathResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/{source_id}/paths/{path_id}": {
+      "put": {
+        "tags": [
+          "source-paths"
+        ],
+        "operationId": "update_source_path",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "description": "Source ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "path_id",
+            "in": "path",
+            "description": "Path ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSourcePath"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePathResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "source-paths"
+        ],
+        "operationId": "delete_source_path",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "description": "Source ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "path_id",
+            "in": "path",
+            "description": "Path ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePathResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateDestination": {
+        "type": "object",
+        "required": [
+          "name",
+          "ics_url",
+          "caldav_url",
+          "calendar_name",
+          "username",
+          "password",
+          "sync_interval_secs"
+        ],
+        "properties": {
+          "caldav_url": {
+            "type": "string"
+          },
+          "calendar_name": {
+            "type": "string"
+          },
+          "ics_url": {
+            "type": "string"
+          },
+          "keep_local": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "sync_all": {
+            "type": "boolean"
+          },
+          "sync_interval_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateSource": {
+        "type": "object",
+        "required": [
+          "name",
+          "caldav_url",
+          "username",
+          "password",
+          "ics_path",
+          "sync_interval_secs"
+        ],
+        "properties": {
+          "caldav_url": {
+            "type": "string"
+          },
+          "ics_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "public_ics": {
+            "type": "boolean"
+          },
+          "public_ics_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_interval_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateSourcePath": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "is_public": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "Destination": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "ics_url",
+          "caldav_url",
+          "calendar_name",
+          "username",
+          "sync_interval_secs",
+          "sync_all",
+          "keep_local",
+          "created_at"
+        ],
+        "properties": {
+          "caldav_url": {
+            "type": "string"
+          },
+          "calendar_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "ics_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "keep_local": {
+            "type": "boolean"
+          },
+          "last_sync_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_sync_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_synced": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "sync_all": {
+            "type": "boolean"
+          },
+          "sync_interval_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "DestinationListResponse": {
+        "type": "object",
+        "required": [
+          "destinations"
+        ],
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          }
+        }
+      },
+      "DestinationResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "destination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Destination"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "DetailedHealthResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "uptime_seconds",
+          "source_count",
+          "db_ok"
+        ],
+        "properties": {
+          "db_ok": {
+            "type": "boolean"
+          },
+          "source_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "uptime_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "Error body for failures outside the resource handlers (rate limiting, readiness).",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "OverlapEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "ics_url",
+          "sync_all",
+          "keep_local"
+        ],
+        "properties": {
+          "ics_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "keep_local": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sync_all": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OverlapResponse": {
+        "type": "object",
+        "required": [
+          "overlapping"
+        ],
+        "properties": {
+          "overlapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverlapEntry"
+            }
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ReverseSyncResult": {
+        "type": "object",
+        "required": [
+          "status",
+          "message",
+          "uploaded",
+          "skipped",
+          "deleted",
+          "total"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uploaded": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Source": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "caldav_url",
+          "username",
+          "ics_path",
+          "sync_interval_secs",
+          "created_at",
+          "public_ics"
+        ],
+        "properties": {
+          "caldav_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "ics_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_sync_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_sync_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_synced": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_ics": {
+            "type": "boolean"
+          },
+          "public_ics_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_interval_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceListResponse": {
+        "type": "object",
+        "required": [
+          "sources"
+        ],
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          }
+        }
+      },
+      "SourcePath": {
+        "type": "object",
+        "required": [
+          "id",
+          "source_id",
+          "path",
+          "is_public",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_public": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SourcePathListResponse": {
+        "type": "object",
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourcePath"
+            }
+          }
+        }
+      },
+      "SourcePathResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourcePath"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Source"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "SyncResult": {
+        "type": "object",
+        "required": [
+          "status",
+          "message",
+          "events",
+          "calendars"
+        ],
+        "properties": {
+          "calendars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "events": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateDestination": {
+        "type": "object",
+        "properties": {
+          "caldav_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "calendar_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ics_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keep_local": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sync_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateSource": {
+        "type": "object",
+        "properties": {
+          "caldav_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ics_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_ics": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "public_ics_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateSourcePath": {
+        "type": "object",
+        "properties": {
+          "is_public": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

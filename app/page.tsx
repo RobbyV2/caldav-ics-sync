@@ -1,47 +1,22 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, ReactNode } from 'react'
-import { api } from './api'
+import {
+  api,
+  call,
+  type ApiResult,
+  type DetailedHealthResponse,
+  type Destination,
+  type OverlapEntry,
+  type Source,
+} from './lib/api'
 
 // --- Types ---
 
-interface Source {
-  id: number
-  name: string
-  caldav_url: string
-  username: string
-  ics_path: string
-  sync_interval_secs: number
-  last_synced: string | null
-  last_sync_status: string | null
-  last_sync_error: string | null
-  created_at: string
-  public_ics: boolean
-  public_ics_path: string | null
-}
+type HealthStatus = Partial<DetailedHealthResponse> & { status: string }
 
-interface Destination {
-  id: number
-  name: string
-  ics_url: string
-  caldav_url: string
-  calendar_name: string
-  username: string
-  sync_interval_secs: number
-  sync_all: boolean
-  keep_local: boolean
-  last_synced: string | null
-  last_sync_status: string | null
-  last_sync_error: string | null
-  created_at: string
-}
-
-interface HealthStatus {
-  status: string
-  uptime_seconds?: number
-  source_count?: number
-  db_ok?: boolean
-}
+/** Every mutating endpoint answers with a human-readable `message`. */
+type Outcome = ApiResult<{ message?: string }>
 
 type Tab = 'sources' | 'destinations'
 
@@ -194,12 +169,12 @@ function formatUptime(secs: number): string {
   return `${m}m`
 }
 
-function formatTime(iso: string | null): string {
+function formatTime(iso: string | null | undefined): string {
   if (!iso) return 'Never'
   return new Date(iso + 'Z').toLocaleString()
 }
 
-function statusDot(status: string | null, error: string | null) {
+function statusDot(status: string | null | undefined, error: string | null | undefined) {
   if (!status) return <span className="sync-dot pending" title="Not synced yet" />
   if (status === 'ok') return <span className="sync-dot ok" title="Last sync successful" />
   return <span className="sync-dot error" title={error ?? 'Sync failed'} />
@@ -215,8 +190,8 @@ interface DetailRow {
 interface SyncItem {
   id: number
   name: string
-  last_sync_status: string | null
-  last_sync_error: string | null
+  last_sync_status?: string | null
+  last_sync_error?: string | null
 }
 
 interface SyncItemListProps<T extends SyncItem> {
@@ -395,14 +370,6 @@ function DeleteDialog({ prompt, onCancel, onConfirm }: DeleteDialogProps) {
   )
 }
 
-interface OverlapEntry {
-  id: number
-  name: string
-  ics_url: string
-  sync_all: boolean
-  keep_local: boolean
-}
-
 interface OverlapWarning {
   overlapping: OverlapEntry[]
   pendingSubmit: () => Promise<void>
@@ -517,17 +484,17 @@ export default function Home() {
   // ── Data fetching ──────────────────────────────────────────────
 
   const fetchSources = useCallback(async () => {
-    const { data } = await api.get<{ sources: Source[] }>('/api/sources')
+    const { data } = await call(api.GET('/api/sources'))
     if (data) setSources(data.sources)
   }, [])
 
   const fetchDestinations = useCallback(async () => {
-    const { data } = await api.get<{ destinations: Destination[] }>('/api/destinations')
+    const { data } = await call(api.GET('/api/destinations'))
     if (data) setDestinations(data.destinations)
   }, [])
 
   const fetchHealth = useCallback(async () => {
-    const { data } = await api.get<HealthStatus>('/api/health/detailed')
+    const { data } = await call(api.GET('/api/health/detailed'))
     setHealth(data ?? { status: 'unreachable' })
   }, [])
 
@@ -552,16 +519,8 @@ export default function Home() {
     setMessage({ text, type })
   }
 
-  async function apiSubmit(
-    url: string,
-    method: 'POST' | 'PUT',
-    body: unknown,
-    onSuccess: () => void
-  ) {
-    const { data, error } =
-      method === 'POST'
-        ? await api.post<{ message?: string }>(url, body)
-        : await api.put<{ message?: string }>(url, body)
+  async function apiSubmit(request: Promise<Outcome>, onSuccess: () => void) {
+    const { data, error } = await request
 
     if (error) {
       flash(error, 'error')
@@ -571,10 +530,15 @@ export default function Home() {
     }
   }
 
-  async function apiSync(syncKeyPrefix: string, id: number, url: string, refresh: () => void) {
+  async function apiSync(
+    syncKeyPrefix: string,
+    id: number,
+    request: () => Promise<Outcome>,
+    refresh: () => void
+  ) {
     setSyncing(p => ({ ...p, [`${syncKeyPrefix}-${id}`]: true }))
     try {
-      const { data, error } = await api.post<{ message?: string }>(url)
+      const { data, error } = await request()
       if (error) {
         flash(error, 'error')
       } else {
@@ -586,8 +550,8 @@ export default function Home() {
     }
   }
 
-  async function apiDelete(url: string, refresh: () => void) {
-    const { data, error } = await api.delete<{ message?: string }>(url)
+  async function apiDelete(request: Promise<Outcome>, refresh: () => void) {
+    const { data, error } = await request
     if (error) {
       flash(error, 'error')
     } else {
@@ -641,15 +605,16 @@ export default function Home() {
 
   async function submitSrc(e: React.FormEvent) {
     e.preventDefault()
-    const url = editingSrc ? `/api/sources/${editingSrc.id}` : '/api/sources'
-    const method = editingSrc ? 'PUT' : 'POST'
     const { sync_interval_hours, sync_interval_minutes, sync_interval_seconds, ...rest } = srcForm
     const body = {
       ...rest,
       public_ics_path: rest.public_ics_path?.trim() || null,
       sync_interval_secs: toSecs(sync_interval_hours, sync_interval_minutes, sync_interval_seconds),
     }
-    await apiSubmit(url, method, body, () => {
+    const request = editingSrc
+      ? call(api.PUT('/api/sources/{id}', { params: { path: { id: editingSrc.id } }, body }))
+      : call(api.POST('/api/sources', { body }))
+    await apiSubmit(request, () => {
       closeSrcDialog()
       fetchSources()
     })
@@ -696,10 +661,13 @@ export default function Home() {
     }
 
     const doSubmit = async () => {
-      const url = editingDest ? `/api/destinations/${editingDest.id}` : '/api/destinations'
-      const method = editingDest ? 'PUT' : 'POST'
+      const request = editingDest
+        ? call(
+            api.PUT('/api/destinations/{id}', { params: { path: { id: editingDest.id } }, body })
+          )
+        : call(api.POST('/api/destinations', { body }))
       try {
-        await apiSubmit(url, method, body, () => {
+        await apiSubmit(request, () => {
           closeDestDialog()
           fetchDestinations()
         })
@@ -708,13 +676,16 @@ export default function Home() {
       }
     }
 
-    const params = new URLSearchParams({
-      caldav_url: destForm.caldav_url,
-      calendar_name: destForm.calendar_name,
-      ...(editingDest?.id ? { exclude_id: String(editingDest.id) } : {}),
-    })
-    const res = await api.get<{ overlapping: OverlapEntry[] }>(
-      `/api/destinations/check-overlap?${params}`
+    const res = await call(
+      api.GET('/api/destinations/check-overlap', {
+        params: {
+          query: {
+            caldav_url: destForm.caldav_url,
+            calendar_name: destForm.calendar_name,
+            ...(editingDest?.id ? { exclude_id: editingDest.id } : {}),
+          },
+        },
+      })
     )
     if (res.data?.overlapping?.length) {
       setDestDialogOpen(false)
@@ -730,9 +701,11 @@ export default function Home() {
   function handleDeleteConfirm() {
     if (!deletePrompt) return
     if (deletePrompt.kind === 'source') {
-      apiDelete(`/api/sources/${deletePrompt.id}`, fetchSources)
+      const params = { path: { id: deletePrompt.id } }
+      apiDelete(call(api.DELETE('/api/sources/{id}', { params })), fetchSources)
     } else {
-      apiDelete(`/api/destinations/${deletePrompt.id}`, fetchDestinations)
+      const params = { path: { id: deletePrompt.id } }
+      apiDelete(call(api.DELETE('/api/destinations/{id}', { params })), fetchDestinations)
     }
   }
 
@@ -953,7 +926,14 @@ export default function Home() {
             syncingMap={syncing}
             syncKeyPrefix="src"
             onAdd={openSrcCreate}
-            onSync={id => apiSync('src', id, `/api/sources/${id}/sync`, fetchSources)}
+            onSync={id =>
+              apiSync(
+                'src',
+                id,
+                () => call(api.POST('/api/sources/{id}/sync', { params: { path: { id } } })),
+                fetchSources
+              )
+            }
             onEdit={openSrcEdit}
             onDelete={src => setDeletePrompt({ kind: 'source', id: src.id, name: src.name })}
             getSubtitle={src => `/ics/${src.ics_path}`}
@@ -974,7 +954,14 @@ export default function Home() {
             syncingMap={syncing}
             syncKeyPrefix="dest"
             onAdd={openDestCreate}
-            onSync={id => apiSync('dest', id, `/api/destinations/${id}/sync`, fetchDestinations)}
+            onSync={id =>
+              apiSync(
+                'dest',
+                id,
+                () => call(api.POST('/api/destinations/{id}/sync', { params: { path: { id } } })),
+                fetchDestinations
+              )
+            }
             onEdit={openDestEdit}
             onDelete={dest => setDeletePrompt({ kind: 'dest', id: dest.id, name: dest.name })}
             getSubtitle={dest => dest.calendar_name}
